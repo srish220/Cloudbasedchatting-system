@@ -1,7 +1,6 @@
 import firebase from "firebase";
 
 import "firebase/auth";
-import "firebase/storage";
 import "firebase/database";
 
 const firebaseConfig = {
