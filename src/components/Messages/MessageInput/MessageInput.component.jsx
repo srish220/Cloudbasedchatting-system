@@ -1,5 +1,7 @@
 import React, { useState } from "react";
 import { Segment, Input, Button } from "semantic-ui-react";
+import EmojiPicker from "emoji-picker-react";
+
 import firebase from "../../../server/firebase";
 import { connect } from "react-redux";
 import { ImageUpload } from "../ImageUpload/ImageUpload.component";
@@ -13,6 +15,7 @@ const MessageInput = (props) => {
   const [messageState, setMessageState] = useState("");
   const [fileDialogState, setFileDialog] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [emojiPickerOpen, setEmojiPickerOpen] = useState(false);
 
   const createMessageInfo = (imageUrl = "") => {
     return {
@@ -21,7 +24,7 @@ const MessageInput = (props) => {
         name: props.user?.displayName || "Unknown user",
         id: props.user?.uid,
       },
-      content: messageState,
+      content: messageState.trim(),
       image: imageUrl,
       timestamp: firebase.database.ServerValue.TIMESTAMP,
     };
@@ -45,6 +48,7 @@ const MessageInput = (props) => {
 
       setMessageState("");
       setFileDialog(false);
+      setEmojiPickerOpen(false);
     } catch (error) {
       console.error("Message sending failed:", error);
       alert("Could not send the message.");
@@ -53,6 +57,16 @@ const MessageInput = (props) => {
 
   const onMessageChange = (event) => {
     setMessageState(event.target.value);
+  };
+
+  const onEmojiClick = (event, emojiObject) => {
+    if (!emojiObject?.emoji) {
+      return;
+    }
+
+    setMessageState((currentMessage) => {
+      return `${currentMessage}${emojiObject.emoji}`;
+    });
   };
 
   const uploadToCloudinary = async (file) => {
@@ -76,6 +90,7 @@ const MessageInput = (props) => {
     }
 
     const formData = new FormData();
+
     formData.append("file", file);
     formData.append("upload_preset", CLOUDINARY_UPLOAD_PRESET);
 
@@ -117,6 +132,14 @@ const MessageInput = (props) => {
     return (
       <>
         <Button
+          icon="smile outline"
+          disabled={uploading}
+          onClick={() => {
+            setEmojiPickerOpen((currentState) => !currentState);
+          }}
+        />
+
+        <Button
           icon="send"
           disabled={uploading}
           onClick={() => sendMessage()}
@@ -133,7 +156,24 @@ const MessageInput = (props) => {
   };
 
   return (
-    <Segment>
+    <Segment style={{ position: "relative" }}>
+      {emojiPickerOpen && (
+        <div
+          style={{
+            position: "absolute",
+            bottom: "60px",
+            right: "10px",
+            zIndex: 1000,
+          }}
+        >
+          <EmojiPicker
+            onEmojiClick={onEmojiClick}
+            disableSearchBar={false}
+            disableSkinTonePicker={false}
+          />
+        </div>
+      )}
+
       <Input
         onChange={onMessageChange}
         fluid
@@ -142,8 +182,10 @@ const MessageInput = (props) => {
         label={createActionButtons()}
         labelPosition="right"
         disabled={uploading}
+        placeholder="Type a message..."
         onKeyDown={(event) => {
-          if (event.key === "Enter") {
+          if (event.key === "Enter" && !event.shiftKey) {
+            event.preventDefault();
             sendMessage();
           }
         }}
