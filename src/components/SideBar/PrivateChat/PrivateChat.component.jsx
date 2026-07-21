@@ -1,137 +1,253 @@
-import React, { useState, useEffect } from 'react';
-import { connect } from 'react-redux';
+import React, { useState, useEffect } from "react";
+import { connect } from "react-redux";
+import { Menu, Icon } from "semantic-ui-react";
+
 import firebase from "../../../server/firebase";
-import { setChannel } from "../../../store/actioncreator"
+import { setChannel } from "../../../store/actioncreator";
 import { Notification } from "../Notification/Notification.component";
 
-import { Menu, Icon } from 'semantic-ui-react';
-
 const PrivateChat = (props) => {
+  const [usersState, setUsersState] = useState([]);
+  const [connectedUsersState, setConnectedUsersState] = useState([]);
 
-    const [usersState, setUsersState] = useState([]);
+  const usersRef = firebase.database().ref("users");
+  const connectedRef = firebase.database().ref(".info/connected");
+  const statusRef = firebase.database().ref("status");
 
-    const [connectedUsersState, setConnectedUsersState] = useState([]);
+  useEffect(() => {
+    const handleUserAdded = (snap) => {
+      const userData = snap.val() || {};
 
-    const usersRef = firebase.database().ref("users");
+      const user = {
+        ...userData,
+        id: snap.key,
+        name:
+          userData.displayName ||
+          userData.name ||
+          userData.email ||
+          "Unknown user",
+        isPrivateChat: true,
+      };
 
-    const connectedRef = firebase.database().ref(".info/connected");
+      setUsersState((currentUsers) => {
+        const alreadyExists = currentUsers.some(
+          (existingUser) => existingUser.id === user.id
+        );
 
-    const statusRef = firebase.database().ref("status");
-
-    useEffect(() => {
-        usersRef.on('child_added', (snap) => {
-            setUsersState((currentState) => {
-                let updatedState = [...currentState];
-
-                let user = snap.val();
-                user.name = user.displayName;
-                user.id = snap.key;
-                user.isPrivateChat = true;
-                updatedState.push(user);
-
-                return updatedState;
-            })
-        });
-
-        connectedRef.on("value", snap => {
-            if (props.user && snap.val()) {
-                const userStatusRef = statusRef.child(props.user.uid);
-                userStatusRef.set(true);
-                userStatusRef.onDisconnect().remove();
-            }
-        })
-
-        return () => { usersRef.off(); connectedRef.off(); }
-    }, [props.user])
-
-    useEffect(() => {
-
-        statusRef.on("child_added", snap => {
-            setConnectedUsersState((currentState) => {
-                let updatedState = [...currentState];
-                updatedState.push(snap.key);
-                return updatedState;
-            })
-        });
-
-        statusRef.on("child_removed", snap => {
-            setConnectedUsersState((currentState) => {
-                let updatedState = [...currentState];
-
-                let index = updatedState.indexOf(snap.key);
-                updatedState.splice(index, 1);
-                return updatedState;
-            })
-        });
-
-        return () => statusRef.off();
-    }, [usersState]);
-
-    const displayUsers = () => {
-        if (usersState.length > 0) {
-            return usersState.filter((user) => user.id !== props.user.uid).map((user) => {
-                return <Menu.Item
-                    key={user.id}
-                    name={user.name}
-                    onClick={() => selectUser(user)}
-                    active={props.channel && generateChannelId(user.id) === props.channel.id}
-                >
-                    <Icon name="circle" color={`${connectedUsersState.indexOf(user.id) !== -1 ? "green" : "red"}`} />
-
-                    <Notification user={props.user} channel={props.channel}
-                        notificationChannelId={generateChannelId(user.id)}
-                        displayName={"@ " + user.name} />
-                        
-                </Menu.Item>
-            })
+        if (alreadyExists) {
+          return currentUsers.map((existingUser) =>
+            existingUser.id === user.id ? user : existingUser
+          );
         }
+
+        return [...currentUsers, user];
+      });
+    };
+
+    const handleUserChanged = (snap) => {
+      const userData = snap.val() || {};
+
+      const changedUser = {
+        ...userData,
+        id: snap.key,
+        name:
+          userData.displayName ||
+          userData.name ||
+          userData.email ||
+          "Unknown user",
+        isPrivateChat: true,
+      };
+
+      setUsersState((currentUsers) =>
+        currentUsers.map((user) =>
+          user.id === changedUser.id ? changedUser : user
+        )
+      );
+    };
+
+    const handleUserRemoved = (snap) => {
+      setUsersState((currentUsers) =>
+        currentUsers.filter((user) => user.id !== snap.key)
+      );
+    };
+
+    usersRef.on("child_added", handleUserAdded);
+    usersRef.on("child_changed", handleUserChanged);
+    usersRef.on("child_removed", handleUserRemoved);
+
+    return () => {
+      usersRef.off("child_added", handleUserAdded);
+      usersRef.off("child_changed", handleUserChanged);
+      usersRef.off("child_removed", handleUserRemoved);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!props.user?.uid) {
+      return undefined;
     }
 
-    const selectUser = (user) => {
-        let userTemp = { ...user };
-        userTemp.id = generateChannelId(user.id);
-        setLastVisited(props.user, props.channel);
-        setLastVisited(props.user, userTemp);
-        props.selectChannel(userTemp);
-    }
+    const handleConnectionChange = (snap) => {
+      if (!snap.val()) {
+        return;
+      }
 
-    const setLastVisited = (user, channel) => {
-        const lastVisited = usersRef.child(user.uid).child("lastVisited").child(channel.id);
-        lastVisited.set(firebase.database.ServerValue.TIMESTAMP);
-        lastVisited.onDisconnect().set(firebase.database.ServerValue.TIMESTAMP);
-    }
+      const currentUserStatusRef = statusRef.child(props.user.uid);
 
-    const generateChannelId = (userId) => {
-        if (props.user.uid < userId) {
-            return props.user.uid + userId;
+      currentUserStatusRef
+        .onDisconnect()
+        .remove()
+        .then(() => currentUserStatusRef.set(true))
+        .catch((error) => {
+          console.error("Could not update online status:", error);
+        });
+    };
+
+    connectedRef.on("value", handleConnectionChange);
+
+    return () => {
+      connectedRef.off("value", handleConnectionChange);
+    };
+  }, [props.user]);
+
+  useEffect(() => {
+    const handleStatusAdded = (snap) => {
+      setConnectedUsersState((currentUsers) => {
+        if (currentUsers.includes(snap.key)) {
+          return currentUsers;
         }
-        else {
-            return userId + props.user.uid;
-        }
+
+        return [...currentUsers, snap.key];
+      });
+    };
+
+    const handleStatusRemoved = (snap) => {
+      setConnectedUsersState((currentUsers) =>
+        currentUsers.filter((userId) => userId !== snap.key)
+      );
+    };
+
+    statusRef.on("child_added", handleStatusAdded);
+    statusRef.on("child_removed", handleStatusRemoved);
+
+    return () => {
+      statusRef.off("child_added", handleStatusAdded);
+      statusRef.off("child_removed", handleStatusRemoved);
+    };
+  }, []);
+
+  const generateChannelId = (otherUserId) => {
+    if (!props.user?.uid || !otherUserId) {
+      return "";
     }
 
-    return <Menu.Menu style={{ marginTop: '35px' }}>
-        <Menu.Item style={{ fontSize: '17px' }}>
-            <span>
-                <Icon name="mail" /> Chat
-            </span>
-            ({usersState.length - 1})
-        </Menu.Item>
-        {displayUsers()}
+    return [props.user.uid, otherUserId].sort().join("_");
+  };
+
+  const setLastVisited = (user, channel) => {
+    if (!user?.uid || !channel?.id) {
+      return;
+    }
+
+    const lastVisitedRef = usersRef
+      .child(user.uid)
+      .child("lastVisited")
+      .child(channel.id);
+
+    lastVisitedRef.set(firebase.database.ServerValue.TIMESTAMP);
+
+    lastVisitedRef
+      .onDisconnect()
+      .set(firebase.database.ServerValue.TIMESTAMP);
+  };
+
+  const selectUser = (selectedUser) => {
+    if (!props.user?.uid || !selectedUser?.id) {
+      return;
+    }
+
+    const privateChannel = {
+      ...selectedUser,
+      originalUserId: selectedUser.id,
+      id: generateChannelId(selectedUser.id),
+      isPrivateChat: true,
+    };
+
+    // Save the channel being left, only when one is already selected.
+    if (props.channel?.id) {
+      setLastVisited(props.user, props.channel);
+    }
+
+    setLastVisited(props.user, privateChannel);
+    props.selectChannel(privateChannel);
+  };
+
+  const displayUsers = () => {
+    if (!props.user?.uid) {
+      return null;
+    }
+
+    return usersState
+      .filter((user) => user.id !== props.user.uid)
+      .map((user) => {
+        const privateChannelId = generateChannelId(user.id);
+        const isOnline = connectedUsersState.includes(user.id);
+
+        return (
+          <Menu.Item
+            key={user.id}
+            name={user.name}
+            onClick={() => selectUser(user)}
+            active={props.channel?.id === privateChannelId}
+          >
+            <Icon
+              name="circle"
+              color={isOnline ? "green" : "grey"}
+            />
+
+            <Notification
+              user={props.user}
+              channel={props.channel}
+              notificationChannelId={privateChannelId}
+              displayName={`@ ${user.name}`}
+            />
+          </Menu.Item>
+        );
+      });
+  };
+
+  const otherUsersCount = props.user?.uid
+    ? usersState.filter((user) => user.id !== props.user.uid).length
+    : 0;
+
+  return (
+    <Menu.Menu style={{ marginTop: "35px" }}>
+      <Menu.Item style={{ fontSize: "17px" }}>
+        <span>
+          <Icon name="mail" /> Chat
+        </span>
+        ({otherUsersCount})
+      </Menu.Item>
+
+      {displayUsers()}
     </Menu.Menu>
-}
+  );
+};
 
 const mapStateToProps = (state) => {
-    return {
-        user: state.user.currentUser,
-        channel: state.channel.currentChannel
-    }
-}
+  return {
+    user: state.user.currentUser,
+    channel: state.channel.currentChannel,
+  };
+};
 
 const mapDispatchToProps = (dispatch) => {
-    return {
-        selectChannel: (channel) => dispatch(setChannel(channel))
-    }
-}
+  return {
+    selectChannel: (channel) => dispatch(setChannel(channel)),
+  };
+};
 
-export default connect(mapStateToProps, mapDispatchToProps)(PrivateChat);
+export default connect(
+  mapStateToProps,
+  mapDispatchToProps
+)(PrivateChat);

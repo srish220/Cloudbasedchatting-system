@@ -4,139 +4,199 @@ import {
   Form,
   Segment,
   Header,
-  Icon,
   Button,
   Message,
 } from "semantic-ui-react";
-import firebase from "../../../server/firebase";
+import { useHistory } from "react-router-dom";
 
+import firebase from "../../../server/firebase";
 import "../Auth.css";
-import { Link } from "react-router-dom";
 import cloudchat from "./cloudchat.png";
 
+const initialUser = {
+  userName: "",
+  email: "",
+  password: "",
+  confirmpassword: "",
+};
+
 const Register = () => {
-  let user = {
-    userName: "",
-    email: "",
-    password: "",
-    confirmpassword: "",
-  };
+  const history = useHistory();
 
-  let errors = [];
-
-  let userCollectionRef = firebase.database().ref("users");
-
-  const [userState, setuserState] = useState(user);
-  const [errorState, seterrorState] = useState(errors);
+  const [userState, setUserState] = useState(initialUser);
+  const [errorState, setErrorState] = useState([]);
   const [isLoading, setIsLoading] = useState(false);
-  const [isSuccess, setIsSuccess] = useState(false);
 
   const handleInput = (event) => {
-    let target = event.target;
-    setuserState((currentState) => {
-      let currentuser = { ...currentState };
-      currentuser[target.name] = target.value;
-      return currentuser;
-    });
+    const { name, value } = event.target;
+
+    setUserState((currentState) => ({
+      ...currentState,
+      [name]: value,
+    }));
   };
 
-  const checkForm = () => {
-    if (isFormEmpty()) {
-      seterrorState((error) =>
-        error.concat({ message: "Please fill in all fields" })
-      );
-      return false;
-    } else if (!checkPassword()) {
-      return false;
-    }
-    return true;
-  };
+  const validateForm = () => {
+    const errors = [];
 
-  const isFormEmpty = () => {
-    return (
-      !userState.userName.length ||
-      !userState.password.length ||
-      !userState.confirmpassword.length ||
-      !userState.email.length
-    );
-  };
-
-  const checkPassword = () => {
-    if (userState.password.length < 8) {
-      seterrorState((error) =>
-        error.concat({ message: "Password length should be greater than 8" })
-      );
-      return false;
-    } else if (userState.password !== userState.confirmpassword) {
-      seterrorState((error) =>
-        error.concat({
-          message: "Password and Confirm Password does not match",
-        })
-      );
-      return false;
-    }
-    return true;
-  };
-
-  const onSubmit = (event) => {
-    seterrorState(() => []);
-    setIsSuccess(false);
-    if (checkForm()) {
-      setIsLoading(true);
-      firebase
-        .auth()
-        .createUserWithEmailAndPassword(userState.email, userState.password)
-        .then((createdUser) => {
-          setIsLoading(false);
-          updateuserDetails(createdUser);
-        })
-        .catch((serverError) => {
-          setIsLoading(false);
-          seterrorState((error) => error.concat(serverError));
-        });
-    }
-  };
-
-  const updateuserDetails = (createdUser) => {
-    if (createdUser) {
-      setIsLoading(true);
-      createdUser.user
-        .updateProfile({
-          displayName: userState.userName,
-          photoURL: `http://gravatar.com/avatar/${createdUser.user.uid}?d=identicon`,
-        })
-        .then(() => {
-          setIsLoading(false);
-          saveUserInDB(createdUser);
-        })
-        .catch((serverError) => {
-          setIsLoading(false);
-          seterrorState((error) => error.concat(serverError));
-        });
-    }
-  };
-
-  const saveUserInDB = (createdUser) => {
-    setIsLoading(true);
-    userCollectionRef
-      .child(createdUser.user.uid)
-      .set({
-        displayName: createdUser.user.displayName,
-        photoURL: createdUser.user.photoURL,
-      })
-      .then(() => {
-        setIsLoading(false);
-        setIsSuccess(true);
-      })
-      .catch((serverError) => {
-        setIsLoading(false);
-        seterrorState((error) => error.concat(serverError));
+    if (
+      !userState.userName.trim() ||
+      !userState.email.trim() ||
+      !userState.password ||
+      !userState.confirmpassword
+    ) {
+      errors.push({
+        message: "Please fill in all fields.",
       });
+    }
+
+    if (userState.password.length < 8) {
+      errors.push({
+        message: "Password must contain at least 8 characters.",
+      });
+    }
+
+    if (userState.password !== userState.confirmpassword) {
+      errors.push({
+        message: "Password and Confirm Password do not match.",
+      });
+    }
+
+    setErrorState(errors);
+
+    return errors.length === 0;
   };
 
-  const formaterrors = () => {
-    return errorState.map((error, index) => <p key={index}>{error.message}</p>);
+  const onSubmit = async (event) => {
+    event.preventDefault();
+
+    setErrorState([]);
+
+    if (!validateForm()) {
+      return;
+    }
+
+    setIsLoading(true);
+
+    let createdFirebaseUser = null;
+
+    try {
+      const username = userState.userName.trim();
+      const email = userState.email.trim().toLowerCase();
+
+      console.log("Starting registration for:", email);
+
+      // 1. Create Firebase Authentication user.
+      const userCredential = await firebase
+        .auth()
+        .createUserWithEmailAndPassword(
+          email,
+          userState.password
+        );
+
+      createdFirebaseUser = userCredential.user;
+
+      if (!createdFirebaseUser) {
+        throw new Error("Firebase did not return a user account.");
+      }
+
+      const uid = createdFirebaseUser.uid;
+      const photoURL = `https://gravatar.com/avatar/${uid}?d=identicon`;
+
+      console.log("Authentication user created:", uid);
+
+      // 2. Update Authentication profile.
+      await createdFirebaseUser.updateProfile({
+        displayName: username,
+        photoURL,
+      });
+
+      console.log("Authentication profile updated.");
+
+      // 3. Save profile into Realtime Database.
+      const userProfile = {
+        displayName: username,
+        email,
+        photoURL,
+        createdAt: firebase.database.ServerValue.TIMESTAMP,
+      };
+
+      const databaseUserRef = firebase
+        .database()
+        .ref("users")
+        .child(uid);
+
+      console.log("Saving profile to Realtime Database:", {
+        uid,
+        displayName: username,
+        email,
+      });
+
+      await databaseUserRef.set(userProfile);
+
+      // 4. Confirm that Firebase actually saved it.
+      const savedProfileSnapshot = await databaseUserRef.once(
+        "value"
+      );
+
+      if (!savedProfileSnapshot.exists()) {
+        throw new Error(
+          "The account was created, but the database profile was not saved."
+        );
+      }
+
+      console.log(
+        "Realtime Database profile saved successfully:",
+        savedProfileSnapshot.val()
+      );
+
+      setIsLoading(false);
+      setUserState(initialUser);
+
+      // Redirect only after everything succeeds.
+      history.replace("/");
+    } catch (error) {
+      console.error("Registration failed:", error);
+
+      /*
+       * Remove the Authentication user when database profile creation
+       * fails. This prevents an incomplete account from remaining only
+       * in Authentication.
+       */
+      if (
+        createdFirebaseUser &&
+        error &&
+        !String(error.code || "").startsWith("auth/")
+      ) {
+        try {
+          await createdFirebaseUser.delete();
+          console.log("Incomplete Authentication account removed.");
+        } catch (deleteError) {
+          console.error(
+            "Could not remove incomplete account:",
+            deleteError
+          );
+        }
+      }
+
+      setIsLoading(false);
+
+      setErrorState([
+        {
+          message:
+            error.message ||
+            "Registration failed. Check the browser Console.",
+        },
+      ]);
+    }
   };
+
+  const formatErrors = () =>
+    errorState.map((error, index) => (
+      <p key={`${error.message}-${index}`}>
+        {error.message}
+      </p>
+    ));
 
   return (
     <Grid
@@ -150,18 +210,26 @@ const Register = () => {
           <div
             style={{
               borderRadius: "55%",
-              verticalAlign: "top",
-              alignContent: "center",
               overflow: "hidden",
               width: "250px",
               height: "230px",
+              margin: "0 auto",
             }}
           >
-            <img src={cloudchat} />
-            <br />
+            <img
+              src={cloudchat}
+              alt="CloudChat"
+              style={{
+                width: "100%",
+                height: "100%",
+                objectFit: "cover",
+              }}
+            />
           </div>
+
           Register
         </Header>
+
         <Form inverted onSubmit={onSubmit}>
           <Segment inverted stacked>
             <Form.Input
@@ -172,7 +240,9 @@ const Register = () => {
               onChange={handleInput}
               type="text"
               placeholder="User Name"
+              disabled={isLoading}
             />
+
             <Form.Input
               name="email"
               value={userState.email}
@@ -181,7 +251,9 @@ const Register = () => {
               onChange={handleInput}
               type="email"
               placeholder="User Email"
+              disabled={isLoading}
             />
+
             <Form.Input
               name="password"
               value={userState.password}
@@ -190,7 +262,9 @@ const Register = () => {
               onChange={handleInput}
               type="password"
               placeholder="User Password"
+              disabled={isLoading}
             />
+
             <Form.Input
               name="confirmpassword"
               value={userState.confirmpassword}
@@ -199,9 +273,16 @@ const Register = () => {
               onChange={handleInput}
               type="password"
               placeholder="Confirm Password"
+              disabled={isLoading}
             />
           </Segment>
-          <Button inverted disabled={isLoading} loading={isLoading}>
+
+          <Button
+            type="submit"
+            inverted
+            disabled={isLoading}
+            loading={isLoading}
+          >
             Submit
           </Button>
         </Form>
@@ -209,12 +290,7 @@ const Register = () => {
         {errorState.length > 0 && (
           <Message error>
             <h3>Errors</h3>
-            {formaterrors()}
-          </Message>
-        )}
-        {isSuccess && (
-          <Message success>
-            <h3>Successfully Registered</h3>
+            {formatErrors()}
           </Message>
         )}
       </Grid.Column>

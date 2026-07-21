@@ -30,10 +30,9 @@ const Index = (props) => {
       if (user) {
         props.setUser(user);
 
-        if (
-          props.location.pathname === "/login" ||
-          props.location.pathname === "/register"
-        ) {
+        // Redirect from the login page only.
+        // Do not redirect from /register here.
+        if (props.location.pathname === "/login") {
           props.history.push("/");
         }
       } else {
@@ -84,13 +83,11 @@ const IndexWithRouter = withRouter(
 );
 
 ReactDOM.render(
-  <React.StrictMode>
-    <Provider store={store}>
-      <Router>
-        <IndexWithRouter />
-      </Router>
-    </Provider>
-  </React.StrictMode>,
+  <Provider store={store}>
+    <Router>
+      <IndexWithRouter />
+    </Router>
+  </Provider>,
   document.getElementById("root")
 );
 
